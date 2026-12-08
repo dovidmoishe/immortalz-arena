@@ -1,0 +1,10 @@
+/target
+__pycache__/
+node_modules/
+.env
+.env.*
+# Raw Meshy downloads and Blender intermediates (see README, "Art pipeline")
+/art/
+# Built by tools/build_web.sh
+/web/pkg/
+/web/assets/
