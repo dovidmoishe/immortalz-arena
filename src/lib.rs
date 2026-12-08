@@ -34,7 +34,7 @@ pub fn run() {
         .set(WindowPlugin {
             primary_window: Some(Window {
                 title: TITLE.into(),
-                resolution: (1280, 720).into(),
+                resolution: film::resolution(),
                 canvas: Some("#arena".into()),
                 fit_canvas_to_parent: true,
                 prevent_default_event_handling: true,
@@ -62,6 +62,8 @@ pub fn run() {
         ));
     #[cfg(not(target_arch = "wasm32"))]
     app.add_systems(Update, shots::system);
+    #[cfg(not(target_arch = "wasm32"))]
+    film::install(&mut app);
     app.run();
 }
 
@@ -82,5 +84,73 @@ pub mod shots {
         } else if *done == times.len() && time.elapsed_secs() >= times[times.len() - 1] + 1.0 {
             exit.write(AppExit::Success);
         }
+    }
+}
+
+/// Trailer capture (native): `ARENA_FILM=out.mp4 ARENA_FILM_SECS=60 cargo run --release -- --demo`
+/// renders at 1920x1080 on a fixed 1/60 s clock and pipes every frame to ffmpeg, so the
+/// footage is a true 60 fps however slowly the machine renders it. Needs `ffmpeg` on PATH.
+pub mod film {
+    use bevy::prelude::*;
+    use bevy::window::WindowResolution;
+
+    pub fn resolution() -> WindowResolution {
+        if cfg!(not(target_arch = "wasm32")) && std::env::var_os("ARENA_FILM").is_some() {
+            WindowResolution::new(1920, 1080).with_scale_factor_override(1.0)
+        } else {
+            (1280, 720).into()
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn install(app: &mut App) {
+        use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+        use bevy::time::TimeUpdateStrategy;
+        use std::io::Write;
+        use std::process::{Child, Command, Stdio};
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        let Some(out) = std::env::var_os("ARENA_FILM") else { return };
+        let frames = std::env::var("ARENA_FILM_SECS").ok().and_then(|s| s.parse::<f32>().ok()).unwrap_or(60.) * 60.;
+        let ffmpeg: Child = Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1920x1080", "-r", "60", "-i", "-"])
+            .args(["-c:v", "libx264", "-preset", "slow", "-crf", "14", "-pix_fmt", "yuv420p"])
+            .arg(&out)
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("ARENA_FILM needs ffmpeg on PATH");
+        let sink = Arc::new(Mutex::new((Some(ffmpeg), 0u32)));
+
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1. / 60.)));
+        app.add_systems(Last, move |mut commands: Commands, mut asked: Local<u32>, mut exit: MessageWriter<AppExit>| {
+            let written = sink.lock().unwrap().1;
+            if (*asked as f32) < frames {
+                // Hold the clock until the renderer has caught up, so frames are never dropped.
+                if *asked > written + 3 {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                *asked += 1;
+                let sink = sink.clone();
+                commands.spawn(Screenshot::primary_window()).observe(move |shot: On<ScreenshotCaptured>| {
+                    let mut guard = sink.lock().unwrap();
+                    let (child, n) = &mut *guard;
+                    let Some(child) = child.as_mut() else { return };
+                    if let Ok(img) = shot.image.clone().try_into_dynamic() {
+                        let rgba = img.to_rgba8();
+                        if rgba.width() == 1920 && rgba.height() == 1080 {
+                            let _ = child.stdin.as_mut().unwrap().write_all(&rgba);
+                            *n += 1;
+                        }
+                    }
+                });
+            } else if written as f32 >= frames || *asked as f32 >= frames + 600. {
+                if let Some(mut child) = sink.lock().unwrap().0.take() {
+                    drop(child.stdin.take());
+                    let _ = child.wait();
+                }
+                exit.write(AppExit::Success);
+            }
+        });
     }
 }
