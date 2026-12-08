@@ -1,0 +1,6 @@
+{
+  "name": "ember-rift-browser-check",
+  "private": true,
+  "description": "Headless checks in the system Chrome. Run from the repo root with `python3 play.py --serve-only` running.",
+  "dependencies": { "playwright-core": "^1.65.1" }
+}

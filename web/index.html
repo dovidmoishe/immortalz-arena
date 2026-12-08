@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember Rift · Immortalz Gaming</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: #1a0f1c; overflow: hidden; }
+  main { position: fixed; inset: 0; }
+  canvas#arena { display: block; width: 100%; height: 100%; outline: none; }
+  #boot {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at 50% 65%, #6b2f2a 0%, #2a1426 55%, #120a14 100%);
+    color: #f6efe6; font: 600 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: .08em;
+    transition: opacity .6s ease; pointer-events: none;
+  }
+  #boot h1 { margin: 0; font-size: clamp(40px, 8vw, 120px); font-weight: 800; letter-spacing: .04em; text-shadow: 0 6px 0 rgba(90,10,4,.6); }
+  #boot p { margin: .6em 0 0; opacity: .7; font-size: clamp(12px, 1.4vw, 18px); }
+  #boot .bar { width: min(360px, 60vw); height: 4px; margin-top: 28px; background: rgba(255,255,255,.15); border-radius: 2px; overflow: hidden; }
+  #boot .bar i { display: block; height: 100%; width: 30%; background: #ffb35c; animation: slide 1.2s ease-in-out infinite; }
+  #boot.gone { opacity: 0; }
+  #boot.failed .bar { display: none; }
+  @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="arena" tabindex="0" aria-label="Ember Rift"></canvas>
+  <div id="boot" role="status"><small>IMMORTALZ GAMING</small><h1>EMBER RIFT</h1><p id="boot-text">Loading the arena…</p><div class="bar"><i></i></div></div>
+</main>
+<script>
+// Hiosis contract (README, "Hosting"): window.arena exists before the game loads.
+// start() queues the bout start; the game picks it up as soon as it is ready.
+window.__arenaState = { phase: "waiting", stocks: [2, 2], health: [100, 100], winner: null };
+window.__arenaStartRequested = false;
+window.arena = {
+  start() { window.__arenaStartRequested = true; return true; },
+  state() { return JSON.parse(JSON.stringify(window.__arenaState)); },
+};
+// Browsers hold audio until the page is interacted with: resume on any input.
+(() => {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  const all = [];
+  window.AudioContext = class extends Ctx { constructor(...a) { super(...a); all.push(this); } };
+  const wake = () => all.forEach(c => c.state !== "running" && c.resume().catch(() => {}));
+  ["pointerdown", "keydown", "touchend", "click"].forEach(e => window.addEventListener(e, wake, true));
+  window.addEventListener("gamepadconnected", wake);
+  setInterval(() => { if ([...(navigator.getGamepads?.() || [])].some(g => g?.buttons.some(b => b.pressed))) wake(); }, 300);
+})();
+</script>
+<script type="module">
+const canvas = document.getElementById("arena"), boot = document.getElementById("boot");
+const done = () => { canvas.focus(); setTimeout(() => boot.classList.add("gone"), 900); setTimeout(() => boot.remove(), 1600); };
+canvas.addEventListener("pointerdown", () => canvas.focus());
+// Keep arrow keys and space from scrolling an embedding page.
+window.addEventListener("keydown", e => { if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," "].includes(e.key)) e.preventDefault(); }, { passive: false });
+try {
+  const { default: init } = await import("./pkg/ember_rift.js");
+  await init();
+  done();
+} catch (error) {
+  // winit leaves the Rust entry point by throwing once its browser loop is installed.
+  if (String(error).includes("Using exceptions for control flow")) done();
+  else {
+    console.error(error);
+    boot.classList.add("failed");
+    document.getElementById("boot-text").textContent = "Couldn't start the game: " + error;
+  }
+}
+</script>
+</body>
+</html>
